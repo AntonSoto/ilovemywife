@@ -28,7 +28,7 @@ jobs:
             git add -A && git commit -qm "Desempaqueta el código" && git push
           fi
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '17' }
+        with: { distribution: temurin, java-version: '21' }
       - uses: subosito/flutter-action@v2
         with: { channel: stable, cache: true }
 

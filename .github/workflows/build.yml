@@ -1,0 +1,115 @@
+# Cada push a main: compila el APK (en Releases) y publica la web/PWA (en GitHub Pages).
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      APP_CONFIG: ${{ vars.APP_CONFIG }}
+      KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+      REPO: ${{ github.event.repository.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Desempaquetar el código subido desde la web (solo la primera vez)
+        run: |
+          if [ -f src.zip ]; then
+            unzip -oq src.zip && git rm -q src.zip
+            git config user.name github-actions && git config user.email github-actions@users.noreply.github.com
+            git add -A && git commit -qm "Desempaqueta el código" && git push
+          fi
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+
+      - name: Generar carpetas de plataforma
+        run: |
+          flutter create . --project-name ilovemywife --org com.anton --platforms android,web
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <application|' $M
+          sed -i 's|android:label="ilovemywife"|android:label="I Love My Wife"|' $M
+
+      - name: Configuración
+        run: |
+          # config.json del repo (claves públicas de cliente); la variable APP_CONFIG lo sustituye si existe
+          if [ -n "$APP_CONFIG" ]; then printf '%s' "$APP_CONFIG" > config.json; fi
+          for k in FB_API_KEY FB_PROJECT_ID FB_SENDER_ID FB_WEB_APP_ID; do
+            sed -i "s|__${k}__|$(jq -r .$k config.json)|" web/firebase-messaging-sw.js
+          done
+          # Misma firma en cada build, para poder actualizar el APK sin desinstalar
+          if [ -n "$KEYSTORE" ]; then mkdir -p ~/.android && echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore; fi
+
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - run: flutter test
+
+      - name: APK
+        run: |
+          flutter build apk --release --dart-define-from-file=config.json
+          cp build/app/outputs/flutter-apk/app-release.apk ilovemywife.apk
+
+      - name: Web
+        run: |
+          BASE="/$REPO/"; [[ "$REPO" == *.github.io ]] && BASE="/"
+          flutter build web --release --base-href "$BASE" --dart-define-from-file=config.json
+
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: build/web }
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: I Love My Wife ${{ github.run_number }}
+          files: ilovemywife.apk
+          make_latest: true
+
+  # IPA sin firmar para instalar en iPhone con Sideloadly/AltStore y un Apple ID gratis (ver README).
+  ipa:
+    needs: build
+    runs-on: macos-latest
+    env:
+      APP_CONFIG: ${{ vars.APP_CONFIG }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: if [ -f src.zip ]; then unzip -oq src.zip; fi
+      - uses: subosito/flutter-action@v2
+        with: { channel: stable, cache: true }
+      - name: Generar proyecto iOS
+        run: |
+          flutter create . --project-name ilovemywife --org com.anton --platforms ios
+          P=ios/Runner/Info.plist
+          /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName I Love My Wife" $P
+          /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryUsageDescription string Para subir fotos a vuestros tweets" $P
+          # Los pods de Firebase piden iOS 15 o superior
+          sed -i '' "s/^# platform :ios.*/platform :ios, '15.0'/" ios/Podfile
+          sed -i '' 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g' ios/Runner.xcodeproj/project.pbxproj
+          if [ -n "$APP_CONFIG" ]; then printf '%s' "$APP_CONFIG" > config.json; fi
+      - run: flutter build ios --release --no-codesign --dart-define-from-file=config.json
+      - name: Empaquetar .ipa
+        run: |
+          mkdir Payload && cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qr ilovemywife.ipa Payload
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          files: ilovemywife.ipa
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4

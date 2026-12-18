@@ -90,10 +90,13 @@ jobs:
           P=ios/Runner/Info.plist
           /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName I Love My Wife" $P
           /usr/libexec/PlistBuddy -c "Add :NSPhotoLibraryUsageDescription string Para subir fotos a vuestros tweets" $P
-          # Los pods de Firebase piden iOS 15 o superior
-          sed -i '' "s/^# platform :ios.*/platform :ios, '15.0'/" ios/Podfile
-          sed -i '' 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g' ios/Runner.xcodeproj/project.pbxproj
           if [ -n "$APP_CONFIG" ]; then printf '%s' "$APP_CONFIG" > config.json; fi
+          # Firebase pide iOS 15 o superior. El Podfile solo existe tras --config-only (si se usa CocoaPods).
+          sed -i '' 's/IPHONEOS_DEPLOYMENT_TARGET = [0-9.]*;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g' ios/Runner.xcodeproj/project.pbxproj
+          flutter build ios --config-only --release --no-codesign --dart-define-from-file=config.json
+          if [ -f ios/Podfile ]; then
+            sed -i '' "s/^# platform :ios.*/platform :ios, '15.0'/" ios/Podfile
+          fi
       - run: flutter build ios --release --no-codesign --dart-define-from-file=config.json
       - name: Empaquetar .ipa
         run: |

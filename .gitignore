@@ -1,0 +1,13 @@
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+pubspec.lock
+# Las carpetas de plataforma las genera el workflow con `flutter create`
+android/
+ios/
+linux/
+macos/
+windows/
+web/icons/
+web/favicon.png
